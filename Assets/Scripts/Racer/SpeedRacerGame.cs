@@ -23,6 +23,10 @@ public class SpeedRacerGame : MonoBehaviour
     Camera cam;
     Light sun;
     int camMode;
+    readonly TouchUI ui = new TouchUI()
+        .Button("left", "<", .09f, .80f, .095f).Button("right", ">", .25f, .80f, .095f)
+        .Button("gas", "GAS", .89f, .76f, .11f).Button("brake", "BRAKE", .72f, .84f, .08f)
+        .Button("drift", "DRIFT", .76f, .58f, .06f).Button("cam", "CAM", .5f, .12f, .05f);
     float raceTime = -3;
     Vector2 mapMin, mapMax;
 
@@ -271,17 +275,18 @@ public class SpeedRacerGame : MonoBehaviour
 
     void Update()
     {
+        ui.Update();
         float dt = Mathf.Min(Time.deltaTime, 1 / 30f);
         raceTime += dt;
         bool go = raceTime >= 0;
-        if (Input.GetKeyDown(KeyCode.C)) camMode = (camMode + 1) % 3;
+        if (Input.GetKeyDown(KeyCode.C) || ui.Down("cam")) camMode = (camMode + 1) % 3;
         if (Input.GetKeyDown(KeyCode.R)) { player.pos = pts[player.idx]; player.vel = Vector3.zero; player.heading = Mathf.Atan2(tan[player.idx].x, tan[player.idx].z); }
-        if (Input.GetKeyDown(KeyCode.Return) && player.finished) UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+        if ((Input.GetKeyDown(KeyCode.Return) || ui.AnyTap) && player.finished) UnityEngine.SceneManagement.SceneManager.LoadScene(0);
 
-        float steer = (Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A) ? -1 : 0) + (Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D) ? 1 : 0);
-        bool up = Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.W), down = Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.S);
+        float steer = (Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A) || ui.Held("left") ? -1 : 0) + (Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D) || ui.Held("right") ? 1 : 0);
+        bool up = Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.W) || ui.Held("gas"), down = Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.S) || ui.Held("brake");
         if (player.finished) Step(player, false, true, 0, false, dt);
-        else Step(player, go && up, go && down, steer, Input.GetKey(KeyCode.Space), dt);
+        else Step(player, go && up, go && down, steer, Input.GetKey(KeyCode.Space) || ui.Held("drift"), dt);
         foreach (var c in cars) if (c.ai) { if (go) AIDrive(c, dt); else Step(c, false, false, 0, false, dt); }
         CarCollisions();
 
@@ -327,10 +332,11 @@ public class SpeedRacerGame : MonoBehaviour
         G.Text(new Rect(16, 10, 400, 120), $"LAP {Mathf.Clamp(player.lap, 1, LAPS)}/{LAPS}\nTIME {Fmt(raceTime - player.lapStart)}\nBEST {Fmt(player.best)}", .032f);
         G.Text(new Rect(w - 220, 10, 200, 60), $"P{place}/{cars.Count}", .06f, TextAnchor.UpperRight);
         G.Text(new Rect(w - 320, h - h * .1f, 300, 70), $"{Mathf.RoundToInt(Mathf.Abs(player.speed) * 3.6f)} km/h", .06f, TextAnchor.UpperRight);
-        G.Text(new Rect(16, h - 32, w, 30), "W/Up throttle · S/Down brake · A D / Left Right steer · Space handbrake · C camera · R reset to track", .022f);
+        if (TouchUI.Enabled) ui.Draw();
+        else G.Text(new Rect(16, h - 32, w, 30), "W/Up throttle · S/Down brake · A D / Left Right steer · Space handbrake · C camera · R reset to track", .022f);
 
         // minimap
-        float size = h * .26f, mx = 16, my = h - size - 44;
+        float size = h * .26f, mx = 16, my = TouchUI.Enabled ? h * .2f : h - size - 44;
         var old = GUI.color;
         GUI.color = new Color(0, 0, 0, .35f); GUI.DrawTexture(new Rect(mx, my, size, size), Texture2D.whiteTexture);
         float scale = (size - 20) / Mathf.Max(mapMax.x - mapMin.x, mapMax.y - mapMin.y);
@@ -344,6 +350,6 @@ public class SpeedRacerGame : MonoBehaviour
         if (player.finished) msg = $"FINISHED P{place}";
         if (msg != "") G.Text(new Rect(0, h * .3f, w, h * .12f), msg, .1f, TextAnchor.MiddleCenter);
         if (player.finished)
-            G.Text(new Rect(0, h * .43f, w, 40), $"Total {Fmt(player.finishTime)} · Best lap {Fmt(player.best)} · Enter to race again", .032f, TextAnchor.MiddleCenter);
+            G.Text(new Rect(0, h * .43f, w, 40), $"Total {Fmt(player.finishTime)} · Best lap {Fmt(player.best)} · " + (TouchUI.Enabled ? "tap" : "Enter") + " to race again", .032f, TextAnchor.MiddleCenter);
     }
 }

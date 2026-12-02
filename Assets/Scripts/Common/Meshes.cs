@@ -61,7 +61,8 @@ public static class Meshes
         var l = new GameObject("Sun").AddComponent<Light>();
         l.type = LightType.Directional;
         l.intensity = intensity;
-        l.shadows = LightShadows.Soft;
+        l.shadows = Application.isMobilePlatform ? LightShadows.Hard : LightShadows.Soft;
+        if (Application.isMobilePlatform) QualitySettings.shadowDistance = 35;
         l.transform.rotation = Quaternion.Euler(euler);
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
         RenderSettings.ambientSkyColor = new Color(.75f, .8f, .9f);

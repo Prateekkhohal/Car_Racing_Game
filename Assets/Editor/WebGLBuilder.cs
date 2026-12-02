@@ -60,6 +60,8 @@ public static class WebGLBuilder
         PlayerSettings.WebGL.decompressionFallback = true;   // GitHub Pages serves .gz without Content-Encoding
         PlayerSettings.WebGL.dataCaching = true;
         PlayerSettings.runInBackground = true;
+        PlayerSettings.SplashScreen.show = false;            // no Unity splash on start-up
+        PlayerSettings.SplashScreen.showUnityLogo = false;
 
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
