@@ -42,6 +42,7 @@
     "com.unity.modules.wind": "1.0.0",
     "com.unity.modules.xr": "1.0.0",
     "com.unity.pipeline": "1.0.1",
-    "com.unity.cinemachine": "3.1.8"
+    "com.unity.cinemachine": "3.1.8",
+    "com.unity.cloud.gltfast": "6.21.0"
   }
 }
