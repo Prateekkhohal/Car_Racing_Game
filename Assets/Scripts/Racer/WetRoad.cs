@@ -54,7 +54,11 @@ public class WetRoad : MonoBehaviour
         Ensure(width, height);
         refl.fieldOfView = main.fieldOfView;
         refl.aspect = width / (float)height;
-        refl.nearClipPlane = main.nearClipPlane; refl.farClipPlane = main.farClipPlane;
+        refl.nearClipPlane = main.nearClipPlane; refl.farClipPlane = Mathf.Min(main.farClipPlane, 700f);
+        // the mirror only needs what reads in a rain-blurred road: small layers drop out sooner than in the main view
+        var cull = main.layerCullDistances;
+        for (int i = 0; i < cull.Length; i++) if (cull[i] > 0f) cull[i] *= .6f;
+        refl.layerCullDistances = cull;
 
         var p = main.transform.position;
         refl.transform.position = new Vector3(p.x, 2f * planeY - p.y, p.z);
@@ -68,7 +72,7 @@ public class WetRoad : MonoBehaviour
         // oblique near plane on the road (+5 cm), so nothing under the surface leaks into the mirror
         var cpos = view.MultiplyPoint(new Vector3(0, planeY + .05f, 0));
         var cnrm = view.MultiplyVector(Vector3.up).normalized;
-        var proj = Matrix4x4.Perspective(main.fieldOfView, refl.aspect, main.nearClipPlane, main.farClipPlane);
+        var proj = Matrix4x4.Perspective(main.fieldOfView, refl.aspect, refl.nearClipPlane, refl.farClipPlane);
         refl.projectionMatrix = proj;
         refl.projectionMatrix = refl.CalculateObliqueMatrix(new Vector4(cnrm.x, cnrm.y, cnrm.z, -Vector3.Dot(cpos, cnrm)));
 

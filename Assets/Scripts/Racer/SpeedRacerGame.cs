@@ -123,15 +123,17 @@ public class SpeedRacerGame : MonoBehaviour
         cam.clearFlags = CameraClearFlags.Skybox;
         cam.farClipPlane = 1600; cam.nearClipPlane = .5f; cam.fieldOfView = FOV_BASE;
         var grade = Look.Grade.Default;
-        grade.motionBlur = true; grade.shadowDistance = 70f;
+        grade.motionBlur = true; grade.shadowDistance = 50f;
+        Look.Adaptive.TargetFps = 45f; Look.Adaptive.Floor = .72f;   // browser target: steady 45+ at a resolution that keeps the roadside crisp
         // Cool night grade: lifted exposure, strong contrast, restrained saturation, heavy bloom on the practicals.
         grade.exposure = .75f; grade.contrast = 24f; grade.saturation = -4f; grade.temperature = 3f; grade.tint = 0f;
         grade.bloom = .9f; grade.bloomThreshold = 1.35f; grade.vignette = .38f;
         var post = Look.Setup(cam, grade);
+        if (post.sharedProfile.TryGet(out Bloom bq)) { bq.downscale.Override(BloomDownscaleMode.Quarter); bq.maxIterations.Override(5); }   // quarter-res bloom: the glow in rain is wide and soft anyway, and full-res bloom was the largest post cost in the browser
         if (!Look.Mobile)
         {
             var fg = post.sharedProfile.Add<FilmGrain>(true);   // fine film grain: breaks up banding in the dark sky and road
-            fg.type.Override(FilmGrainLookup.Thin1); fg.intensity.Override(.35f); fg.response.Override(.8f);
+            fg.type.Override(FilmGrainLookup.Thin1); fg.intensity.Override(.14f); fg.response.Override(.8f);
             var lgg = post.sharedProfile.Add<LiftGammaGain>(true);   // neutral, slightly lifted blacks (charcoal, not indigo); a touch of warmth in the highlights
             lgg.lift.Override(new Vector4(1f, 1f, 1.01f, .012f));
             lgg.gain.Override(new Vector4(1.03f, 1f, .96f, 0f));
@@ -140,7 +142,7 @@ public class SpeedRacerGame : MonoBehaviour
         // camera-and-object blur: the car moving with the camera stays sharp, the world streaks past
         // batchmode stills render only on capture frames, so the blur's previous frame would be seconds old: off there
         if (captureDir != null && post.sharedProfile.TryGet(out MotionBlur mbc)) mbc.active = false;
-        else if (post.sharedProfile.TryGet(out MotionBlur mbl)) { mbl.mode.Override(MotionBlurMode.CameraAndObjects); mbl.intensity.Override(.22f); mbl.quality.Override(MotionBlurQuality.Medium); }
+        else if (post.sharedProfile.TryGet(out MotionBlur mbl)) { mbl.mode.Override(MotionBlurMode.CameraAndObjects); mbl.intensity.Override(.12f); mbl.clamp.Override(.025f); mbl.quality.Override(MotionBlurQuality.Low); }   // gentle and clamped: at browser frame rates a stronger blur smeared the roadside into shimmer
         if (!Look.Mobile && !noRefl) WetOverlay();
         Look.CullSmall(cam, RacerWorld.TreeLayer, 400f);
         Look.CullSmall(cam, RacerWorld.RoadsideLayer, 480f);
@@ -329,7 +331,7 @@ public class SpeedRacerGame : MonoBehaviour
         go.AddComponent<MeshFilter>().sharedMesh = m;
         var r = go.AddComponent<MeshRenderer>();
         r.sharedMaterial = mat; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-        WetRoad.Attach(cam, .02f, .5f, mat);
+        WetRoad.Attach(cam, .02f, .4f, mat);
     }
 
     /// Strip along the circuit. UVs are in texture repeats (`tile` metres each), so textures never stretch.
@@ -502,12 +504,15 @@ public class SpeedRacerGame : MonoBehaviour
             {
                 // diamond chain-link: two diagonal wire families
                 float a = Mathf.Abs(((x + y) % 32) - 16f), b = Mathf.Abs(((x - y + 64) % 32) - 16f);
-                bool wire = a > 13.6f || b > 13.6f;
-                chain.SetPixel(x, y, wire ? new Color(.62f, .64f, .66f, 1f) : new Color(0, 0, 0, 0));
+                float wire = Mathf.Clamp01((Mathf.Max(a, b) - 13.1f) / 1.1f);   // soft-edged wire, anti-aliased in the texture
+                chain.SetPixel(x, y, new Color(.62f, .64f, .66f, wire));
             }
-        chain.mipMapBias = -.3f; chain.Apply(true);
-        var fenceMat = RacerWorld.Cutout(chain);
-        fenceMat.SetFloat("_Cutoff", .5f); fenceMat.SetFloat("_Smoothness", .5f);
+        // Blended, not cutout: the mip chain averages the wire coverage, so with distance the mesh fades into a steady
+        // grey veil. A cutout fence's thin wires popped in and out from pixel to pixel and shimmered along both sides.
+        chain.mipMapBias = .25f; chain.Apply(true);
+        var fenceMat = new Material(Resources.Load<Material>("LitTransparent"));
+        fenceMat.SetTexture("_BaseMap", chain); fenceMat.SetColor("_BaseColor", Color.white);
+        fenceMat.SetFloat("_Smoothness", .15f); fenceMat.SetFloat("_Metallic", 0f);
         fenceMat.SetTextureScale("_BaseMap", Vector2.one);
         var box = NightCircuit.Box();
         var posts = new RacerWorld.Batch(60f);
@@ -542,7 +547,7 @@ public class SpeedRacerGame : MonoBehaviour
                 Q(wv, wn, wu, wt, a, b2, a + Vector3.up * WH, b2 + Vector3.up * WH, inward, u0, u1, 0f, WH / 3f);
                 Q(wv, wn, wu, wt, a + Vector3.up * WH, b2 + Vector3.up * WH, ao + Vector3.up * WH, bo + Vector3.up * WH, Vector3.up, u0, u1, 0f, TOP / 3f);
                 Q(wv, wn, wu, wt, ao, bo, ao + Vector3.up * WH, bo + Vector3.up * WH, -inward, u0, u1, 0f, WH / 3f);
-                Vector3 off = inward * .012f;
+                Vector3 off = inward * .03f;   // band and grime stand clear of the wall face: at .012 they depth-fought it (flicker) a few hundred metres out
                 Q(rv, rn, ru, rt, a + Vector3.up * .42f + off, b2 + Vector3.up * .42f + off, a + Vector3.up * .97f + off, b2 + Vector3.up * .97f + off, inward, i * spacing / 24f, (i + 1) * spacing / 24f, 0, 1);
                 Q(gv, gn, gu, gt, a + off * .5f, b2 + off * .5f, a + Vector3.up * (.18f + (i % 5) * .02f) + off * .5f, b2 + Vector3.up * (.18f + (j % 5) * .02f) + off * .5f, inward, 0, 1, 0, 1);
                 if (i % 2 == 1)   // panel joints every few metres
@@ -1299,6 +1304,7 @@ public class SpeedRacerGame : MonoBehaviour
         var off = new Vector3(Mathf.PerlinNoise(tt, .5f) - .5f, Mathf.PerlinNoise(tt, 9.5f) - .5f, Mathf.PerlinNoise(tt + 40f, 4.5f) - .5f) * (2f * amp);
         cam.transform.position = camBase + off;
         cam.transform.LookAt(look);
+        cam.nearClipPlane = camMode == 1 && shotMode == 0 ? .5f : 1f;   // chase/studio views: a 1 m near plane doubles depth precision on the far walls
         shake = Mathf.Max(0f, shake - dt * 1.6f);
 
         // FOV kick: widens with speed, a little more while boosting, plus event kicks that decay

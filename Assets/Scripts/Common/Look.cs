@@ -140,25 +140,31 @@ public static class Look
         foreach (var t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
     }
 
-    /// Dynamic resolution: when frames run long the render scale drops (down to 55%); when there is headroom it climbs
-    /// back. Keeps the game fluid on integrated GPUs and phones without a settings menu. Text/HUD (IMGUI) stays sharp.
+    /// Dynamic resolution: when frames run long the render scale drops (down to Floor); when there is clear headroom it
+    /// climbs back. Keeps the game fluid on integrated GPUs and phones without a settings menu. Text/HUD (IMGUI) stays sharp.
+    /// Wide hysteresis: a resolution that keeps stepping up and down every second reads as flicker, so a raise that
+    /// does not hold freezes further raises for 45 s.
     public class Adaptive : MonoBehaviour
     {
-        float avg = 1f / 60f, hold;
-        const float Min = .55f;
+        public static float TargetFps = 58f, Floor = .55f;
+        float avg = 1f / 60f, hold = 3f, lastRaise = -99f, noRaiseUntil;
 
         void Update()
         {
             var a = Pipeline;
             if (!a) return;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .25f);
-            avg = Mathf.Lerp(avg, dt, .05f);
+            avg = Mathf.Lerp(avg, dt, .03f);
             hold -= dt;
             if (hold > 0) return;
-            float max = Mobile ? .85f : 1f;
-            // Drop as soon as frames miss 60 Hz on average (> 19 ms); climb back only after holding a clean 60 for 4 s.
-            if (avg > 1f / 53f && a.renderScale > Min) { a.renderScale = Mathf.Max(Min, a.renderScale - .08f); hold = 1f; }
-            else if (avg < 1f / 58.5f && a.renderScale < max) { a.renderScale = Mathf.Min(max, a.renderScale + .04f); hold = 4f; }
+            float max = Mobile ? .85f : 1f, fps = 1f / avg, t = Time.unscaledTime;
+            if (fps < TargetFps - 5f && a.renderScale > Floor)
+            {
+                a.renderScale = Mathf.Max(Floor, a.renderScale - .1f); hold = 2.5f;
+                if (t - lastRaise < 12f) noRaiseUntil = t + 45f;
+            }
+            else if (fps > Mathf.Min(TargetFps + 10f, 58.5f) && a.renderScale < max && t > noRaiseUntil)
+            { a.renderScale = Mathf.Min(max, a.renderScale + .05f); hold = 6f; lastRaise = t; }
         }
     }
 }
