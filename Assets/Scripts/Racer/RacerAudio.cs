@@ -3,7 +3,7 @@ using UnityEngine;
 
 public enum RacerSfx { Beep, Go, Click, Crash, Whoosh, Lap, Finish, Boost }
 
-/// Procedural audio for Speed Racer. Every clip is synthesised at start-up (no imported files): a one-second
+/// Procedural audio for Apex Line. Every clip is synthesised at start-up (no imported files): a one-second
 /// harmonic engine loop whose pitch follows the simulated RPM, a looping drift squeal, a short synth-pop loop and
 /// one-shot effects. Mute goes through AudioListener.volume. Nothing here allocates per frame.
 public class RacerAudio
@@ -149,6 +149,12 @@ public class RacerAudio
         if (Started) return;
         Started = true;
         music.Play(); engine.Play(); squeal.Play();
+    }
+
+    public void Play(RacerSfx k, float vol)
+    {
+        var c = shots[(int)k];
+        if (c && Started) sfx.PlayOneShot(c, vol);
     }
 
     public void Play(RacerSfx k)

@@ -1,6 +1,6 @@
 using UnityEngine;
 
-/// Visual effects for Speed Racer: tyre smoke and sparks (ParticleSystems emitted from code), a pool of speed
+/// Visual effects for Apex Line: tyre smoke and sparks (ParticleSystems emitted from code), a pool of speed
 /// streaks that rush past the camera, and tyre-mark trails for the player. Everything is pooled or created once.
 public class RacerFx
 {
@@ -16,7 +16,7 @@ public class RacerFx
         sparks = MakePS("Sparks", parent, .5f, .15f, 1f, Color.white, .4f, 200);
         for (int i = 0; i < StreakCount; i++)
         {
-            streaks[i] = G.Line(null, Color.white, .045f, 2);
+            streaks[i] = G.Line(null, new Color(.8f, .85f, .95f, .18f), .012f, 2);   // faint rain-like streaks, not arcade lines
             streaks[i].enabled = false;
             depth[i] = Random.Range(1.2f, 30f); lx[i] = Random.Range(-1f, 1f); ly[i] = Random.Range(-1f, 1f);
         }
@@ -124,7 +124,7 @@ public class RacerFx
             Vector3 q = p + f * (1f + 4f * speed01);
             lr.SetPosition(0, p);
             lr.SetPosition(1, q);
-            var c = new Color(.85f, .95f, 1f, intensity * .5f * Mathf.Clamp01(d / 6f));
+            var c = new Color(.85f, .95f, 1f, intensity * .35f * Mathf.Clamp01(d / 6f));
             lr.startColor = c;
             lr.endColor = c;
         }

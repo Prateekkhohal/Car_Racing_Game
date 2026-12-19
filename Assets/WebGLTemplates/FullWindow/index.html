@@ -35,8 +35,10 @@
       productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
       productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
       showBanner: () => {},
+      // Render at most 1x device pixels: full Retina (2x = 4x the pixels) made 3D scenes drop frames on laptop GPUs.
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1),
     }, p => { fill.style.width = (100 * p) + "%"; pct.textContent = Math.round(100 * p) + "%"; })
-    .then(() => { loading.classList.add("done"); setTimeout(() => loading.remove(), 400); canvas.focus(); })
+    .then(u => { window.unityInstance = u; loading.classList.add("done"); setTimeout(() => loading.remove(), 400); canvas.focus(); })
     .catch(m => { pct.textContent = "Failed to load: " + m; });
   </script>
 </body>

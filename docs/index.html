@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>Speed Racer</title>
+  <title>Apex Line</title>
   <style>
     html, body { margin: 0; height: 100%; background: #2b1d52; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; font-family: system-ui, -apple-system, sans-serif; color: #fff; }
     #unity-canvas { width: 100%; height: 100%; display: block; background: #0b0d14; outline: none; touch-action: none; }
@@ -20,23 +20,25 @@
 <body>
   <canvas id="unity-canvas" tabindex="-1"></canvas>
   <div id="rotate">Rotate your phone to landscape to play</div>
-  <div id="loading"><div id="title">Speed Racer</div><div id="bar"><div id="fill"></div></div><div id="pct">0%</div></div>
-  <script src="Build/WebGL.loader.js"></script>
+  <div id="loading"><div id="title">Apex Line</div><div id="bar"><div id="fill"></div></div><div id="pct">0%</div></div>
+  <script src="Build/ac1819092ddd03e35370214aae9f4913.loader.js"></script>
   <script>
     const canvas = document.querySelector("#unity-canvas");
     const fill = document.querySelector("#fill"), pct = document.querySelector("#pct"), loading = document.querySelector("#loading");
     if (!/Hue Hop/.test(document.title)) document.body.classList.add("landscape");   // portrait-friendly games skip the hint
     createUnityInstance(canvas, {
-      dataUrl: "Build/WebGL.data.unityweb",
-      frameworkUrl: "Build/WebGL.framework.js.unityweb",
-      codeUrl: "Build/WebGL.wasm.unityweb",
+      dataUrl: "Build/6c5ef56cf05fb05d86ea6ea1caa62692.data.unityweb",
+      frameworkUrl: "Build/8b1fb9d51204cd84f5a953cdc7fc85d7.framework.js.unityweb",
+      codeUrl: "Build/4e0ee7cc8ed8c88a1574c56c15df8929.wasm.unityweb",
       streamingAssetsUrl: "StreamingAssets",
       companyName: "Prateek Kumar",
-      productName: "Speed Racer",
+      productName: "Apex Line",
       productVersion: "0.1",
       showBanner: () => {},
+      // Render at most 1x device pixels: full Retina (2x = 4x the pixels) made 3D scenes drop frames on laptop GPUs.
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1),
     }, p => { fill.style.width = (100 * p) + "%"; pct.textContent = Math.round(100 * p) + "%"; })
-    .then(() => { loading.classList.add("done"); setTimeout(() => loading.remove(), 400); canvas.focus(); })
+    .then(u => { window.unityInstance = u; loading.classList.add("done"); setTimeout(() => loading.remove(), 400); canvas.focus(); })
     .catch(m => { pct.textContent = "Failed to load: " + m; });
   </script>
 </body>
