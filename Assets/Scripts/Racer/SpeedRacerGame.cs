@@ -963,7 +963,9 @@ public class SpeedRacerGame : MonoBehaviour
     void Update()
     {
         ui.Update();
-        float dt = Mathf.Min(Time.deltaTime, 1f / 30f);
+        // Real time, never capped low: the old 1/30 s cap made every frame under 30 fps play in slow motion.
+        // The race runs in sub-steps of at most 1/60 s, so the physics stays stable on a long frame.
+        float dt = Mathf.Min(Time.deltaTime, .25f);
         phaseT += dt;
         transition = Mathf.Max(0f, transition - dt * 2.2f);
         popupT = Mathf.Max(0f, popupT - dt);
@@ -985,7 +987,7 @@ public class SpeedRacerGame : MonoBehaviour
                 break;
             case Phase.Race:
                 if (pausePressed) { SetPaused(true); break; }
-                RunRace(dt);
+                { int n = Mathf.Max(1, Mathf.CeilToInt(dt * 60f - .01f)); for (int k = 0; k < n && phase == Phase.Race; k++) RunRace(dt / n); }
                 break;
             case Phase.Paused:
                 if (pausePressed) SetPaused(false);
@@ -996,7 +998,8 @@ public class SpeedRacerGame : MonoBehaviour
                 break;
         }
         UpdateOrder();
-        Visuals(dt, phase == Phase.Race ? dt : 0f);
+        float vdt = Mathf.Min(dt, .05f);   // camera smoothing and effects stay stable on a long frame
+        Visuals(vdt, phase == Phase.Race ? dt : 0f);
         CaptureTick();
     }
 

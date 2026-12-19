@@ -158,9 +158,10 @@ public static class Look
             hold -= dt;
             if (hold > 0) return;
             float max = Mobile ? .85f : 1f, fps = 1f / avg, t = Time.unscaledTime;
-            if (fps < TargetFps - 5f && a.renderScale > Floor)
+            float floor = fps < 28f ? Mathf.Min(Floor, .55f) : Floor;   // a machine that is really struggling may go lower
+            if (fps < TargetFps - 5f && a.renderScale > floor)
             {
-                a.renderScale = Mathf.Max(Floor, a.renderScale - .1f); hold = 2.5f;
+                a.renderScale = Mathf.Max(floor, a.renderScale - .1f); hold = 2.5f;
                 if (t - lastRaise < 12f) noRaiseUntil = t + 45f;
             }
             else if (fps > Mathf.Min(TargetFps + 10f, 58.5f) && a.renderScale < max && t > noRaiseUntil)
