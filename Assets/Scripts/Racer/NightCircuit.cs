@@ -678,15 +678,16 @@ public static class NightCircuit
     {
         var go = new GameObject("Rain") { layer = 2 };   // IgnoreRaycast: kept out of the wet-road mirror
         go.transform.SetParent(cam, false);
-        go.transform.localPosition = new Vector3(0, 9f, 10f);
+        go.transform.localPosition = new Vector3(0, 9f, 17f);   // the volume sits in view: drops start 4 m out, none smear across the lens
         var ps = go.AddComponent<ParticleSystem>();
         var main = ps.main;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.startLifetime = .9f; main.startSpeed = 0f; main.startSize = new ParticleSystem.MinMaxCurve(.014f, .042f);   // varied drop widths, not uniform lines
+        main.startLifetime = .9f; main.startSpeed = 0f; main.startSize = new ParticleSystem.MinMaxCurve(.016f, .048f);   // varied drop widths, not uniform lines
         main.startColor = new ParticleSystem.MinMaxGradient(new Color(.7f, .76f, .88f, .22f), new Color(.75f, .8f, .9f, .6f));
-        main.maxParticles = mobile ? 1500 : 5000;
-        var em = ps.emission; em.rateOverTime = mobile ? 1200 : 4200;
-        var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new Vector3(34f, .1f, 34f);
+        // budget: half the drops of a camera-centred box, all inside the view cone, so the same density reads on screen
+        main.maxParticles = mobile ? 1200 : 2600;
+        var em = ps.emission; em.rateOverTime = mobile ? 1000 : 2600;
+        var sh = ps.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new Vector3(28f, .1f, 26f);
         var vel = ps.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
         vel.x = new ParticleSystem.MinMaxCurve(-2.2f, -.6f); vel.y = new ParticleSystem.MinMaxCurve(-28f, -18f); vel.z = new ParticleSystem.MinMaxCurve(-.5f, .5f);
         var r = go.GetComponent<ParticleSystemRenderer>();

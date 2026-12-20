@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Unity.Profiling;
 using UnityEngine.Rendering.Universal;
 
 /// Apex Line: 3 laps against three rivals on a procedural spline circuit in alpine sunshine (Poly Haven HDRI sky, PBR road, forest).
@@ -26,6 +27,8 @@ public class SpeedRacerGame : MonoBehaviour
         public List<Renderer> tails;
         public float wheelR = .36f;
         public Vector3 pos, vel;
+        public Vector3 prevPos, rpos;       // simulation pose one fixed step ago, and the interpolated pose that is drawn
+        public float prevHeading, rheading;
         public float heading, steer, speed, skill, lapStart, best = float.PositiveInfinity, lastLap, finishTime;
         public float impact, nmCool, boostT, bias;
         public ParticleSystem spray;
@@ -96,6 +99,10 @@ public class SpeedRacerGame : MonoBehaviour
     void Start()
     {
         Time.timeScale = 1f;
+        // Simulation runs in FixedUpdate at 60 Hz; rendering interpolates between steps (LateUpdate).
+        // maximumDeltaTime caps catch-up at 6 steps a frame, so a very slow frame cannot snowball.
+        Time.fixedDeltaTime = 1f / 60f; Time.maximumDeltaTime = .1f;
+        Physics.simulationMode = SimulationMode.Script;   // the racing model is our own; PhysX has nothing to step
         float az = SUN_AZ * Mathf.Deg2Rad, el = SUN_EL * Mathf.Deg2Rad;
         sunDir = new Vector3(Mathf.Sin(az) * Mathf.Cos(el), Mathf.Sin(el), Mathf.Cos(az) * Mathf.Cos(el));
         sunLight = Meshes.Sun(Vector3.zero, 1.5f);
@@ -124,12 +131,17 @@ public class SpeedRacerGame : MonoBehaviour
         cam.farClipPlane = 1600; cam.nearClipPlane = .5f; cam.fieldOfView = FOV_BASE;
         var grade = Look.Grade.Default;
         grade.motionBlur = true; grade.shadowDistance = 50f;
-        Look.Adaptive.TargetFps = 45f; Look.Adaptive.Floor = .72f;   // browser target: steady 45+ at a resolution that keeps the roadside crisp
+        Look.Adaptive.TargetFps = 50f; Look.Adaptive.Floor = .62f;   // browser target: smooth first (50+ fps); fence, wall strips and resolution steps no longer shimmer at lower scale
         // Cool night grade: lifted exposure, strong contrast, restrained saturation, heavy bloom on the practicals.
         grade.exposure = .75f; grade.contrast = 24f; grade.saturation = -4f; grade.temperature = 3f; grade.tint = 0f;
         grade.bloom = .9f; grade.bloomThreshold = 1.35f; grade.vignette = .38f;
         var post = Look.Setup(cam, grade);
-        if (post.sharedProfile.TryGet(out Bloom bq)) { bq.downscale.Override(BloomDownscaleMode.Quarter); bq.maxIterations.Override(5); }   // quarter-res bloom: the glow in rain is wide and soft anyway, and full-res bloom was the largest post cost in the browser
+        if (post.sharedProfile.TryGet(out Bloom bq)) { bq.downscale.Override(BloomDownscaleMode.Quarter); bq.maxIterations.Override(4); bq.filter.Override(BloomFilterMode.Dual); bq.intensity.Override(.62f); bq.threshold.Override(1.5f); }   // dual filter: the Gaussian pyramid alone cost ~9 ms a frame on an integrated GPU
+        // Frame budget for integrated GPUs (measured pass by pass in the browser): one 1024 shadow cascade, since only the cars cast.
+        if (Look.Pipeline)
+        {
+            Look.Pipeline.shadowCascadeCount = 1; Look.Pipeline.mainLightShadowmapResolution = 1024; Look.Pipeline.shadowDistance = 40f;
+        }   // quarter-res bloom: the glow in rain is wide and soft anyway, and full-res bloom was the largest post cost in the browser
         if (!Look.Mobile)
         {
             var fg = post.sharedProfile.Add<FilmGrain>(true);   // fine film grain: breaks up banding in the dark sky and road
@@ -219,7 +231,7 @@ public class SpeedRacerGame : MonoBehaviour
         if (f.Contains("&noBloom") && post.sharedProfile.TryGet(out Bloom bl)) bl.active = false;
         noRefl = f.Contains("&noRefl");
         perfNoCars = f.Contains("&noCars"); qaAuto = f.Contains("&auto");
-        noHud = f.Contains("&noHud"); dbgHud = f.Contains("&dbg");
+        noHud = f.Contains("&noHud"); dbgHud = f.Contains("&dbg"); if (f.Contains("&stats")) dbg = true;
         autoGo = f.Contains("&go");
         int shi = f.IndexOf("&shot=");
         if (shi >= 0 && shi + 6 < f.Length) { shotMode = f[shi + 6] - '0'; qaAuto = true; autoGo = true; }
@@ -331,7 +343,7 @@ public class SpeedRacerGame : MonoBehaviour
         go.AddComponent<MeshFilter>().sharedMesh = m;
         var r = go.AddComponent<MeshRenderer>();
         r.sharedMaterial = mat; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-        WetRoad.Attach(cam, .02f, .4f, mat);
+        WetRoad.Attach(cam, .02f, .32f, mat);
     }
 
     /// Strip along the circuit. UVs are in texture repeats (`tile` metres each), so textures never stretch.
@@ -568,7 +580,7 @@ public class SpeedRacerGame : MonoBehaviour
                 r.shadowCastingMode = cast ? ShadowCastingMode.On : ShadowCastingMode.Off;
                 return m;
             }
-            Make("Wall", wv, wn, wu, wt, conc, true);
+            Make("Wall", wv, wn, wu, wt, conc, false);   // night: lamps light the walls; only the cars cast the moon shadow
             Make("WallBand", rv, rn, ru, rt, red, false);
             Make("WallGrime", gv, gn, gu, gt, grime, false);
             Make("CatchFence", fv, fn, fu, ft, fenceMat, false);
@@ -987,7 +999,7 @@ public class SpeedRacerGame : MonoBehaviour
                 break;
             case Phase.Race:
                 if (pausePressed) { SetPaused(true); break; }
-                { int n = Mathf.Max(1, Mathf.CeilToInt(dt * 60f - .01f)); for (int k = 0; k < n && phase == Phase.Race; k++) RunRace(dt / n); }
+                if (Input.GetKeyDown(KeyCode.R)) resetReq = true;   // edge input is read here and consumed by the next fixed step
                 break;
             case Phase.Paused:
                 if (pausePressed) SetPaused(false);
@@ -998,10 +1010,110 @@ public class SpeedRacerGame : MonoBehaviour
                 break;
         }
         UpdateOrder();
-        float vdt = Mathf.Min(dt, .05f);   // camera smoothing and effects stay stable on a long frame
-        Visuals(vdt, phase == Phase.Race ? dt : 0f);
+    }
+
+    bool resetReq;
+    // live render and memory counters for the F3 readout (release-build counters)
+    ProfilerRecorder recBatches, recSetPass, recTris, recGcAlloc, recDraw;
+    void OnEnable()
+    {
+        recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
+        recSetPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
+        recDraw = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+        recTris = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
+        recGcAlloc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+    }
+    void OnDisable() { recBatches.Dispose(); recSetPass.Dispose(); recDraw.Dispose(); recTris.Dispose(); recGcAlloc.Dispose(); }
+    float smoothDt = 1f / 60f;
+
+    /// Fixed 60 Hz race simulation: the same physics at every frame rate, and real-time speed.
+    void FixedUpdate()
+    {
+        foreach (var c in cars) { c.prevPos = c.pos; c.prevHeading = c.heading; }
+        if (phase == Phase.Race) RunRace(Time.fixedDeltaTime);
+    }
+
+    /// After every Update: draw the cars between their last two simulation poses, then camera and effects.
+    void LateUpdate()
+    {
+        float a = Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime);
+        foreach (var c in cars)
+        {
+            c.rpos = Vector3.Lerp(c.prevPos, c.pos, a);
+            c.rheading = Mathf.LerpAngle(c.prevHeading * Mathf.Rad2Deg, c.heading * Mathf.Rad2Deg, a) * Mathf.Deg2Rad;
+        }
+        smoothDt = Mathf.Lerp(smoothDt, Time.unscaledDeltaTime, .05f);
+        if (dbg && auditT > 0f && (auditT -= Time.unscaledDeltaTime) <= 0f) Audit();
+        Visuals(Mathf.Min(Time.deltaTime, .05f), phase == Phase.Race ? Time.deltaTime : 0f);
         CaptureTick();
     }
+
+    /// ?stats: once, log visible triangles and renderers grouped by scene object (budget audit).
+    float auditT = 12f;
+    void Audit()
+    {
+        var tri = new Dictionary<string, (int n, long t)>();
+        foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if (!r.isVisible || !r.enabled) continue;
+            var mf = r.GetComponent<MeshFilter>(); if (!mf || !mf.sharedMesh) continue;
+            var tr = r.transform; string key = tr.name;
+            while (tr.parent && tr.parent.parent) { tr = tr.parent; }
+            key = (tr.parent ? tr.parent.name + "/" : "") + tr.name;
+            long t = 0; var m = mf.sharedMesh; for (int i = 0; i < m.subMeshCount; i++) t += m.GetIndexCount(i) / 3;
+            tri.TryGetValue(key, out var v); tri[key] = (v.n + 1, v.t + t);
+        }
+        var list = new List<KeyValuePair<string, (int n, long t)>>(tri); list.Sort((x, y) => y.Value.t.CompareTo(x.Value.t));
+        var sb = new System.Text.StringBuilder("[audit]");
+        for (int i = 0; i < Mathf.Min(14, list.Count); i++) sb.Append($" | {list[i].Key} r{list[i].Value.n} t{list[i].Value.t / 1000}k");
+        Debug.Log(sb.ToString());
+    }
+
+    /// QA hook (page: unityInstance.SendMessage("Game","Perf","refl")): toggles one render cost at runtime, so passes
+    /// can be A/B-timed back to back in one session instead of across reloads.
+    List<Renderer> perfTransp;
+    public void Perf(string cmd)
+    {
+        var cd = cam.GetUniversalAdditionalCameraData();
+        var prof = FindFirstObjectByType<Volume>().sharedProfile;
+        if (cmd == "refl") { var w = cam.GetComponent<WetRoad>(); if (w) w.enabled = !w.enabled; }
+        else if (cmd == "shadow") sunLight.shadows = sunLight.shadows == LightShadows.None ? LightShadows.Soft : LightShadows.None;
+        else if (cmd == "post") cd.renderPostProcessing = !cd.renderPostProcessing;
+        else if (cmd == "aa") cd.antialiasing = cd.antialiasing == AntialiasingMode.None ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
+        else if (cmd == "mb" && prof.TryGet(out MotionBlur mb)) mb.active = !mb.active;
+        else if (cmd == "bloom" && prof.TryGet(out Bloom bl)) bl.active = !bl.active;
+        else if (cmd == "grain" && prof.TryGet(out FilmGrain fg)) fg.active = !fg.active;
+        else if (cmd.StartsWith("scale:")) { Look.Pipeline.renderScale = float.Parse(cmd.Substring(6), System.Globalization.CultureInfo.InvariantCulture); var ad = cam.GetComponent<Look.Adaptive>(); if (ad) Destroy(ad); }
+        else if (cmd == "transp")
+        {
+            if (perfTransp == null)
+            {
+                perfTransp = new List<Renderer>();
+                foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                    if (r is ParticleSystemRenderer || (r.sharedMaterial && r.sharedMaterial.renderQueue >= 2500)) perfTransp.Add(r);
+            }
+            foreach (var r in perfTransp) if (r) r.enabled = !r.enabled;
+        }
+        else if (cmd == "listt")
+        {
+            var cnt = new Dictionary<string, int>();
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                if (r is ParticleSystemRenderer || (r.sharedMaterial && r.sharedMaterial.renderQueue >= 2500))
+                { string k = (r is ParticleSystemRenderer ? "P:" : "M:") + r.name + "/" + (r.sharedMaterial ? r.sharedMaterial.shader.name : "-"); cnt.TryGetValue(k, out int n); cnt[k] = n + 1; }
+            var sb = new System.Text.StringBuilder("[transp]"); foreach (var kv in cnt) sb.Append($" | {kv.Key} x{kv.Value}");
+            Debug.Log(sb.ToString());
+        }
+        else if (cmd.StartsWith("t:"))   // toggle transparent renderers whose object name contains the text ("P" = all particles)
+        {
+            string q = cmd.Substring(2);
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (r is ParticleSystemRenderer ? q == "P" || r.name.Contains(q) : (r.sharedMaterial && r.sharedMaterial.renderQueue >= 2500 && r.name.Contains(q))) r.enabled = !r.enabled;
+        }
+        else if (cmd.StartsWith("root:")) { foreach (var t in FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None)) if (t.name == cmd.Substring(5) && t.parent == null) t.gameObject.SetActive(!t.gameObject.activeSelf); }
+        Debug.Log("[perf] " + cmd);
+    }
+
+    static void Snap(Car c) { c.prevPos = c.rpos = c.pos; c.prevHeading = c.rheading = c.heading; }
 
     void StartRace()
     {
@@ -1012,7 +1124,7 @@ public class SpeedRacerGame : MonoBehaviour
         score = 0f; driftCharge = 0f; wasDrifting = false;
         shake = 0f; fovKick = 0f; hitStop = 0f; popupT = 0f; crashCool = 0f;
         newBestLap = newBestTotal = newBestScore = false;
-        foreach (var c in cars) ResetCar(c);
+        foreach (var c in cars) { ResetCar(c); Snap(c); }
         fx.ClearTrails();
         snd.Begin();
         snd.SetPaused(false);
@@ -1050,7 +1162,7 @@ public class SpeedRacerGame : MonoBehaviour
             float off = Vector3.Dot(player.pos - pts[player.idx], nrm[player.idx]);
             Debug.Log($"[dbg] t {raceTime:F1} idx {player.idx}/{N} off {off:F2} spd {player.speed:F1} pos {player.pos} hdg {player.heading:F2} auto {qaAuto} hit {hitStop:F2} bumps {dbgBumps} pw {dbgPlayerWall} dt {dt:F3} fin {player.finished}");
         }
-        if (Input.GetKeyDown(KeyCode.R)) ResetOnTrack(player);
+        if (resetReq) { resetReq = false; ResetOnTrack(player); }
         raceTime += dt;
         bool go = raceTime >= 0f;
         if (!go)
@@ -1110,6 +1222,7 @@ public class SpeedRacerGame : MonoBehaviour
     {
         c.pos = pts[c.idx]; c.vel = Vector3.zero; c.steer = 0f; c.boostT = 0f;
         c.heading = Mathf.Atan2(tan[c.idx].x, tan[c.idx].z);
+        Snap(c);   // a teleport is not interpolated
     }
 
     void Crash(float impact)
@@ -1215,8 +1328,8 @@ public class SpeedRacerGame : MonoBehaviour
     {
         foreach (var c in cars)
         {
-            c.t.position = c.pos;
-            c.t.rotation = Quaternion.Euler(0, c.heading * Mathf.Rad2Deg, 0);
+            c.t.position = c.rpos;
+            c.t.rotation = Quaternion.Euler(0, c.rheading * Mathf.Rad2Deg, 0);
             foreach (var (pivot, wheel, front) in c.wheels)
             {
                 wheel.Rotate(Vector3.right, c.speed * simDt / c.wheelR * Mathf.Rad2Deg, Space.Self);
@@ -1225,9 +1338,11 @@ public class SpeedRacerGame : MonoBehaviour
             if (c.tails != null) foreach (var tr in c.tails) tr.sharedMaterial = c.braking ? RacerModels.TailOn : RacerModels.TailOff;
             if (c.spray)
             {
-                var em = c.spray.emission; float v = Mathf.Abs(c.speed); em.rateOverTime = v > 4f ? v * 16f : 0f;
+                // LOD by distance to the camera: full spray close up, fading out by 90 m; rooster tails only within 35 m
+                float cd2 = (c.rpos - cam.transform.position).magnitude, lod = Mathf.Clamp01((90f - cd2) / 50f);
+                var em = c.spray.emission; float v = Mathf.Abs(c.speed); em.rateOverTime = v > 4f ? v * 16f * lod : 0f;
                 var st = c.spray.transform;
-                for (int k = 0; k < st.childCount; k++) { var rp = st.GetChild(k).GetComponent<ParticleSystem>(); if (rp) { var re = rp.emission; re.rateOverTime = v > 12f ? (v - 12f) * 9f : 0f; } }
+                for (int k = 0; k < st.childCount; k++) { var rp = st.GetChild(k).GetComponent<ParticleSystem>(); if (rp) { var re = rp.emission; re.rateOverTime = v > 12f && cd2 < 35f ? (v - 12f) * 9f : 0f; } }
             }
         }
 
@@ -1265,41 +1380,41 @@ public class SpeedRacerGame : MonoBehaviour
         if (phase == Phase.Title)
         {
             // slow sweep around the front of the player's car (the rivals sit behind it)
-            float a = player.heading + Mathf.Deg2Rad * (35f + Mathf.Sin(Time.time * .25f) * 28f);
-            look = player.pos + Vector3.up * .8f;
-            pos = player.pos + new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a)) * 8.5f + Vector3.up * (1.5f + Mathf.Sin(Time.time * .4f) * .3f);
+            float a = player.rheading + Mathf.Deg2Rad * (35f + Mathf.Sin(Time.time * .25f) * 28f);
+            look = player.rpos + Vector3.up * .8f;
+            pos = player.rpos + new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a)) * 8.5f + Vector3.up * (1.5f + Mathf.Sin(Time.time * .4f) * .3f);
             lerp = 1f;
         }
         else
         {
-            var f = new Vector3(Mathf.Sin(player.heading), 0, Mathf.Cos(player.heading));
+            var f = new Vector3(Mathf.Sin(player.rheading), 0, Mathf.Cos(player.rheading));
             var rt = new Vector3(f.z, 0, -f.x);
             if (shotMode == 2 || shotMode == 5 || shotMode == 6)
             {
                 // shoot from whichever side keeps the camera clear of the other cars
-                float Clear(Vector3 p) { float m = 1e9f; foreach (var c in cars) if (c != player) m = Mathf.Min(m, (c.pos - p).sqrMagnitude, (c.pos - Vector3.Lerp(p, player.pos, .5f)).sqrMagnitude); return m; }
-                if (Clear(player.pos - rt * 5f) > Clear(player.pos + rt * 5f)) rt = -rt;
+                float Clear(Vector3 p) { float m = 1e9f; foreach (var c in cars) if (c != player) m = Mathf.Min(m, (c.pos - p).sqrMagnitude, (c.pos - Vector3.Lerp(p, player.rpos, .5f)).sqrMagnitude); return m; }
+                if (Clear(player.rpos - rt * 5f) > Clear(player.rpos + rt * 5f)) rt = -rt;
             }
-            if (shotMode == 1) { pos = player.pos - f * 5.5f + Vector3.up * 1.25f; look = player.pos + f * 25f + Vector3.up; lerp = 1f; }
-            else if (shotMode == 2) { pos = player.pos - f * 3.6f + rt * 2.6f + Vector3.up * .6f; look = player.pos + f * .6f + Vector3.up * .55f; lerp = 1f; }
-            else if (shotMode == 3) { pos = player.pos - f * 5.2f + Vector3.up * .9f; look = player.pos + f * 4f + Vector3.up * .9f; lerp = 1f; }
+            if (shotMode == 1) { pos = player.rpos - f * 5.5f + Vector3.up * 1.25f; look = player.rpos + f * 25f + Vector3.up; lerp = 1f; }
+            else if (shotMode == 2) { pos = player.rpos - f * 3.6f + rt * 2.6f + Vector3.up * .6f; look = player.rpos + f * .6f + Vector3.up * .55f; lerp = 1f; }
+            else if (shotMode == 3) { pos = player.rpos - f * 5.2f + Vector3.up * .9f; look = player.rpos + f * 4f + Vector3.up * .9f; lerp = 1f; }
             else if (shotMode == 4)
             {
                 // aerial from the harbour side (east, +x), so the marina sits under the camera and the city beyond
                 float sw = Mathf.Sign(Vector3.Dot(rt, Vector3.right)); if (sw == 0f) sw = 1f;
-                pos = player.pos - f * 30f + rt * sw * 45f + Vector3.up * 70f; look = player.pos + f * 35f - rt * sw * 10f; lerp = 1f;
+                pos = player.rpos - f * 30f + rt * sw * 45f + Vector3.up * 70f; look = player.rpos + f * 35f - rt * sw * 10f; lerp = 1f;
             }
-            else if (shotMode == 5) { pos = player.pos + f * 5.2f + rt * 3.3f + Vector3.up * 1.15f; look = player.pos + Vector3.up * .45f; lerp = 1f; }   // 3/4 front, studio check
-            else if (shotMode == 6) { pos = player.pos + rt * 5.6f - f * .3f + Vector3.up * .8f; look = player.pos + Vector3.up * .45f; lerp = 1f; }              // profile
-            else if (camMode == 0) { pos = player.pos - f * 6.8f + Vector3.up * 1.9f; look = player.pos + f * 9f + Vector3.up * .9f; }
-            else if (camMode == 1) { pos = player.pos + f * .3f + Vector3.up * 1.25f; look = player.pos + f * 20f + Vector3.up; lerp = 1f; }
-            else { pos = player.pos + new Vector3(0, 45, -1); look = player.pos; lerp = 1f; }
+            else if (shotMode == 5) { pos = player.rpos + f * 5.2f + rt * 3.3f + Vector3.up * 1.15f; look = player.rpos + Vector3.up * .45f; lerp = 1f; }   // 3/4 front, studio check
+            else if (shotMode == 6) { pos = player.rpos + rt * 5.6f - f * .3f + Vector3.up * .8f; look = player.rpos + Vector3.up * .45f; lerp = 1f; }              // profile
+            else if (camMode == 0) { pos = player.rpos - f * 6.8f + Vector3.up * 1.9f; look = player.rpos + f * 9f + Vector3.up * .9f; }
+            else if (camMode == 1) { pos = player.rpos + f * .3f + Vector3.up * 1.25f; look = player.rpos + f * 20f + Vector3.up; lerp = 1f; }
+            else { pos = player.rpos + new Vector3(0, 45, -1); look = player.rpos; lerp = 1f; }
         }
         // smooth the camera's offset from the car, not its world position: a world-space lag grows with speed and
         // left the car a speck down the road at top speed
-        if (!camInit) { camOff = pos - player.pos; camInit = true; }
-        camOff = Vector3.Lerp(camOff, pos - player.pos, lerp);
-        camBase = player.pos + camOff;
+        if (!camInit) { camOff = pos - player.rpos; camInit = true; }
+        camOff = Vector3.Lerp(camOff, pos - player.rpos, lerp);
+        camBase = player.rpos + camOff;
 
         // shake = impacts (decaying) plus a rumble that grows with speed
         float amp = shake + sr * sr * .008f;
@@ -1417,6 +1532,8 @@ public class SpeedRacerGame : MonoBehaviour
 
         if (dbg)
         {
+            G.Text(new Rect(0, h * .31f, w, h * .04f), $"{1f / smoothDt:0} fps  {smoothDt * 1000f:0.0} ms | render scale {(Look.Pipeline ? Look.Pipeline.renderScale : 1f):0.00} | {Screen.width}x{Screen.height} | {SystemInfo.graphicsDeviceName} | {(Browser.IsSafari ? "Safari" : "other")} | heap {System.GC.GetTotalMemory(false) / 1048576} MB", .018f, TextAnchor.MiddleCenter, Color.yellow);
+            G.Text(new Rect(0, h * .35f, w, h * .04f), $"draws {recDraw.LastValue} | batches {recBatches.LastValue} | setpass {recSetPass.LastValue} | tris {recTris.LastValue / 1000}k | GC alloc/frame {recGcAlloc.LastValue / 1024} KB", .018f, TextAnchor.MiddleCenter, Color.yellow);
             float po = Vector3.Dot(player.pos - pts[player.idx], nrm[player.idx]);
             G.Text(new Rect(0, h * .27f, w, h * .04f), $"QA off {po:0.0} (lim {WALL_IN - CAR_HW:0.0}) lap {player.lap} cp {player.nextCp} | player wall frames {dbgPlayerWall} max {dbgPlayerMaxOff:0.0} | AI wall frames {dbgAiWall} max {dbgAiMaxOff:0.0} | car bumps {dbgBumps} | {RacerModels.Info} {RacerWorld.Info}", .018f, TextAnchor.MiddleCenter, Color.yellow);
         }

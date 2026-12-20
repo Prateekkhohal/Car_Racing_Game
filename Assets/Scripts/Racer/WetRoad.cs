@@ -38,14 +38,17 @@ public class WetRoad : MonoBehaviour
         int w = Mathf.Max(64, (int)(width * scale)), h = Mathf.Max(64, (int)(height * scale));
         if (rt && rt.width == w && rt.height == h) return;
         if (rt) { rt.Release(); Destroy(rt); }
-        rt = new RenderTexture(w, h, 24, RenderTextureFormat.DefaultHDR) { useMipMap = true, autoGenerateMips = true, name = "WetReflection" };
+        var fmt = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float) ? RenderTextureFormat.RGB111110Float : RenderTextureFormat.DefaultHDR;   // 32-bit HDR: half the bandwidth of half-float
+        rt = new RenderTexture(w, h, 24, fmt) { useMipMap = true, autoGenerateMips = true, name = "WetReflection" };
         rt.filterMode = FilterMode.Trilinear; rt.wrapMode = TextureWrapMode.Clamp;
         rt.Create();
         refl.targetTexture = rt;
         overlay.SetTexture("_ReflTex", rt);
     }
 
-    void LateUpdate() { RenderFor(main.targetTexture ? main.targetTexture.width : Screen.width, main.targetTexture ? main.targetTexture.height : Screen.height); }
+    // The mirror re-renders every second frame: in a rain-distorted road a one-frame-old reflection is invisible, and it
+    // halves the largest per-frame pass after post-processing.
+    void LateUpdate() { if ((Time.frameCount & 1) == 0 && rt) return; RenderFor(main.targetTexture ? main.targetTexture.width : Screen.width, main.targetTexture ? main.targetTexture.height : Screen.height); }
 
     /// Renders the mirror view for the main camera at the given output size (the capture path calls this with 1920x1080).
     public void RenderFor(int width, int height)
@@ -54,10 +57,10 @@ public class WetRoad : MonoBehaviour
         Ensure(width, height);
         refl.fieldOfView = main.fieldOfView;
         refl.aspect = width / (float)height;
-        refl.nearClipPlane = main.nearClipPlane; refl.farClipPlane = Mathf.Min(main.farClipPlane, 700f);
+        refl.nearClipPlane = main.nearClipPlane; refl.farClipPlane = Mathf.Min(main.farClipPlane, 550f);
         // the mirror only needs what reads in a rain-blurred road: small layers drop out sooner than in the main view
         var cull = main.layerCullDistances;
-        for (int i = 0; i < cull.Length; i++) if (cull[i] > 0f) cull[i] *= .6f;
+        for (int i = 0; i < cull.Length; i++) if (cull[i] > 0f) cull[i] *= .45f;
         refl.layerCullDistances = cull;
 
         var p = main.transform.position;
